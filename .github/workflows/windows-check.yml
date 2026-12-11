@@ -62,3 +62,18 @@ jobs:
           name: vodka-launcher
           path: vodka-launcher.exe
           retention-days: 7
+
+  vodka-build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build vodka.exe
+        run: cargo build --release --locked -p larp
+      - name: Rename
+        run: Copy-Item target/release/vodka.exe vodka.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vodka-exe
+          path: vodka.exe
+          retention-days: 7
