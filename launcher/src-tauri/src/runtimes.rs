@@ -575,15 +575,32 @@ pub fn install(app: &AppHandle, root: &Path, id: Option<&str>) -> Result<()> {
         }
         return Ok(());
     }
-    let mut errors = Vec::new();
-    for package in PACKAGES {
-        let current = status(root, package);
-        if current.status == State::Missing
-            && let Err(error) = install_one(app, &client, root, package, &current)
-        {
-            errors.push(format!("{}: {error:#}", package.title));
-        }
-    }
+    // Packages are independent (own folder, own files, own verification), so
+    // download them concurrently instead of one at a time.
+    let errors: Vec<String> = std::thread::scope(|scope| {
+        let handles: Vec<_> = PACKAGES
+            .iter()
+            .map(|package| {
+                let client = &client;
+                scope.spawn(move || {
+                    let current = status(root, package);
+                    if current.status != State::Missing {
+                        return None;
+                    }
+                    install_one(app, client, root, package, &current)
+                        .err()
+                        .map(|error| format!("{}: {error:#}", package.title))
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| match handle.join() {
+                Ok(result) => result,
+                Err(_) => Some("A runtime installer thread panicked".to_string()),
+            })
+            .collect()
+    });
     ensure!(errors.is_empty(), "{}", errors.join("\n"));
     Ok(())
 }
