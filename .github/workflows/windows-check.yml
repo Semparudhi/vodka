@@ -70,10 +70,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build vodka.exe
         run: cargo build --release --locked -p larp
-      - name: Rename
-        run: Copy-Item target/release/vodka.exe vodka.exe
+      - name: Stage vodka.exe beside shader-replace
+        run: |
+          Copy-Item target/release/vodka.exe vodka.exe
+          Copy-Item target/shader-replace shader-replace -Recurse
       - uses: actions/upload-artifact@v4
         with:
           name: vodka-exe
-          path: vodka.exe
+          path: |
+            vodka.exe
+            shader-replace
           retention-days: 7
