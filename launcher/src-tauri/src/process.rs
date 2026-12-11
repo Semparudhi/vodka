@@ -74,8 +74,20 @@ pub fn command(path: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
-fn ps_single_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+/// Quotes `text` as a PowerShell single-quoted string literal. PowerShell also
+/// accepts the typographic quotes U+2018..=U+201B as delimiters, so those are
+/// doubled along with the ASCII one.
+pub(crate) fn ps_single_quote(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('\'');
+    for c in text.chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201B}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
 }
 
 #[cfg(windows)]
@@ -1039,6 +1051,36 @@ fn diagnose_cpp_exception(kind: Kind, crash_tail: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ps_single_quote_doubles_every_delimiter() {
+        assert_eq!(ps_single_quote("C:"), "'C:'");
+        assert_eq!(ps_single_quote("a'b"), "'a''b'");
+        for quote in '\u{2018}'..='\u{201B}' {
+            assert_eq!(ps_single_quote(&format!("a{quote}b")), format!("'a{quote}{quote}b'"));
+        }
+    }
+
+    /// PowerShell itself must read the literal back unchanged, both directly
+    /// and nested in a second literal as `elevated_powershell` does.
+    #[cfg(windows)]
+    #[test]
+    fn ps_single_quote_round_trips_through_powershell() {
+        for quote in ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'] {
+            let text = format!("C:{quote}; Write-Output INJECTED; {quote}");
+            // Code units rather than text, so the console code page is not involved.
+            let expected = text.encode_utf16().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+            let direct = format!("[int[]][char[]]{} -join ','", ps_single_quote(&text));
+            let nested = format!("Invoke-Expression {}", ps_single_quote(&direct));
+            for script in [direct, nested] {
+                let output = command("powershell.exe")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                    .output()
+                    .unwrap();
+                assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected, "{script}");
+            }
+        }
+    }
 
     #[test]
     fn cpp_exceptions_show_what_was_thrown() {

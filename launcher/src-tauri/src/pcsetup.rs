@@ -113,9 +113,9 @@ fn processes() -> Vec<String> {
 
 /// Runs `script` in an elevated PowerShell (one UAC prompt) and waits for it.
 fn elevated_powershell(script: &str) -> Result<()> {
-    let inner = script.replace('\'', "''");
+    let inner = crate::process::ps_single_quote(script);
     let outer = format!(
-        "$p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-Command','{inner}'; exit $p.ExitCode"
+        "$p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-Command',{inner}; exit $p.ExitCode"
     );
     let status = command("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &outer])
@@ -692,8 +692,12 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
     match id {
         "pagefile" => {
             let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+            // `drive` is attacker-controllable (a per-user environment variable
+            // override, no privilege required) and this script runs elevated,
+            // so it must not be interpolated into the PowerShell string raw.
+            let value = crate::process::ps_single_quote(&format!("{drive}\\pagefile.sys 0 0"));
             elevated_powershell(&format!(
-                "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management' -Name PagingFiles -Type MultiString -Value '{drive}\\pagefile.sys 0 0'"
+                "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management' -Name PagingFiles -Type MultiString -Value {value}"
             ))?;
             Ok("Pagefile set to System Managed. Restart Windows to apply it.".into())
         }
